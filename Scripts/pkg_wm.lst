@@ -25,5 +25,5 @@ sddm-theme-breeze|apt||--no-install-recommends
 # yet (v0.6.8 and v0.6.8.r1 predate it), so this pins a commit on main.
 hyprquery|git-cmake|002af783eeb8c487a4bf90d75e5a804340557967|https://github.com/HyDE-Project/hyprquery.git|-DHYPRQUERY_DISTRO_BUILD=ON
 awww|git-rust|v0.12.1|https://codeberg.org/LGFae/awww.git
-satty|git-make|v0.21.1|https://github.com/gabm/Satty.git
+satty|git-make|v0.21.1|https://github.com/gabm/Satty.git|build-release
 wl-clip-persist|git-rust|v0.5.0|https://github.com/Linus789/wl-clip-persist.git

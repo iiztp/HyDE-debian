@@ -29,6 +29,7 @@ hyprpolkitagent                                        # authentication agent
 xdg-desktop-portal-hyprland                            # xdg desktop portal for hyprland
 xdg-desktop-portal-gtk                                 # file picker and dbus integration
 xdg-terminal-exec                                      # launches the preferred terminal (xdg-terminals.list)
+libnotify-bin                                          # notify-send, used throughout HyDE's scripts
 xdg-user-dirs                                          # Manage user directories like ~/Desktop and ~/Music
 parallel                                               # for parallel processing
 jq                                                     # for json processing
