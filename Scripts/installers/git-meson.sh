@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
+# git-meson.sh <name> <git url> <ref> [extra meson args...]
+
+set -e
+source "$(dirname "$(realpath "$0")")/_source.sh"
 
 name=$1
 link=$2
 version=$3
+shift 3 || true
 
-if [ ! -d "${name}" ] ; then
-    git clone --depth 1 --branch ${version} --recursive ${link} ${name}
+fetch_source "${name}" "${link}" "${version}"
+
+# `meson build` refused to run again on an existing build directory, and
+# defaulted to /usr/local unlike every other installer here.
+if [ -d build ]; then
+    meson setup --reconfigure build --prefix=/usr --buildtype=release "$@"
+else
+    meson setup build --prefix=/usr --buildtype=release "$@"
 fi
-
-cd "${name}"
-
-meson build
 ninja -C build
 sudo ninja -C build install
-
-cd ..

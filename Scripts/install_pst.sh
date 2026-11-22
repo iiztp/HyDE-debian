@@ -14,6 +14,15 @@ fi
 cloneDir="${cloneDir:-$CLONE_DIR}"
 flg_DryRun=${flg_DryRun:-0}
 
+# Sets the default application for a mime type, except in a dry run.
+set_default_app() {
+    if [ "${flg_DryRun}" -eq 1 ]; then
+        print_log -y "[dry-run] " -b " :: " "xdg-mime default $*"
+    else
+        xdg-mime default "$@"
+    fi
+}
+
 # sddm
 # if pkg_installed sddm; then
 #     print_log -c "[DISPLAYMANAGER] " -b "detected :: " "sddm"
@@ -52,7 +61,7 @@ flg_DryRun=${flg_DryRun:-0}
 # dolphin
 if pkg_installed dolphin && pkg_installed xdg-utils; then
     print_log -c "[FILEMANAGER] " -b "detected :: " "dolphin"
-    xdg-mime default org.kde.dolphin.desktop inode/directory
+    set_default_app org.kde.dolphin.desktop inode/directory
     print_log -g "[FILEMANAGER] " -b " :: " "setting $(xdg-mime query default "inode/directory") as default file explorer..."
 
 else
@@ -62,13 +71,13 @@ fi
 
 if pkg_installed firefox && pkg_installed xdg-utils; then
     print_log -c "[BROWSER] " -b "detected :: " "firefox"
-    xdg-mime default firefox.desktop x-scheme-handler/http
-    xdg-mime default firefox.desktop x-scheme-handler/https
+    set_default_app firefox.desktop x-scheme-handler/http
+    set_default_app firefox.desktop x-scheme-handler/https
     print_log -g "[BROWSER] " -b " :: " "setting $(xdg-mime query default "x-scheme-handler/http") as default browser..."
 fi
 
 if pkg_installed codium && pkg_installed xdg-utils; then
     print_log -c "[TEXTEDITOR] " -b "detected :: " "codium"
-    xdg-mime default codium.desktop text/plain
-    print_log -g "[TEXTEDITOR] " -b " :: " "setting $(xdg-mime query default "x-scheme-handler/http") as default text editor..."
+    set_default_app codium.desktop text/plain
+    print_log -g "[TEXTEDITOR] " -b " :: " "setting $(xdg-mime query default "text/plain") as default text editor..."
 fi

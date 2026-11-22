@@ -2,10 +2,13 @@
 
 # source variables
 confDir="${confDir:-$HOME/.config}"
-kittyConf="${confDir}/alacritty/alacritty.toml"
+kittyConf="${confDir}/kitty/kitty.conf"
 hydeKitty="${HYDE_DATA_HOME}/kitty.conf"
 
 INC_LINE="include hyde.conf"
+
+# Nothing to do without a kitty config (hyde-debian ships alacritty).
+[ -f "$kittyConf" ] || exit 0
 
 sed -i "/include .*share\/hyde\/kitty.conf.*/d" "$kittyConf"
 # Ensure the line is at the top and remove duplicates
@@ -14,4 +17,4 @@ if ! grep -Fxq "$INC_LINE" "$kittyConf"; then
 fi
 
 # Refresh kitty terminal
-killall -SIGUSR1 kitty
+killall -SIGUSR1 kitty 2>/dev/null || true

@@ -88,3 +88,11 @@ gir1.2-girepository-2.0-dev
 imagemagick
 scdoc
 wayland-protocols
+glslang-dev
+glslang-tools
+
+#--------------------------------------------------- // hyprquery
+libhyprlang-dev
+libcli11-dev
+nlohmann-json3-dev
+libxkbcommon-dev

@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-<<<<<<< HEAD
-
-# Early load to maintain fastfetch speed
-if [ -z "${*}" ]; then
-  clear
-  exec fastfetch --logo-type alacritty
-  exit
-=======
 if [ -z "$*" ]; then
     clear
-    exec fastfetch --logo-type kitty
+    exec fastfetch --logo-type auto
     exit
->>>>>>> 69937159eb182db9aea69eda92ef3140084cc4e8
 fi
 USAGE() {
     cat << USAGE
@@ -112,37 +103,6 @@ HELP
         ;;
     *)
         clear
-        exec fastfetch --logo-type kitty
+        exec fastfetch --logo-type auto
         ;;
-<<<<<<< HEAD
-      --local)
-        image_dirs+=("${confDir}/fastfetch/logo")
-        ;;
-      --wall)
-        image_dirs+=("${iconDir}/Wallbash-Icon/fastfetch/")
-        ;;
-      --theme)
-        if [ -n "${HYDE_THEME}" ] && [ -d "${confDir}/hyde/themes/${HYDE_THEME}/logo" ]; then
-          image_dirs+=("${confDir}/hyde/themes/${HYDE_THEME}/logo")
-        fi
-        ;;
-      esac
-    done
-    find -L "${image_dirs[@]}" -maxdepth 1 -type f \( -name "wall.quad" -o -name "wall.sqre" -o -name "*.icon" -o -name "*logo*" -o -name "*.png" \) ! -path "*/wall.set*" ! -path "*/wallpapers/*.png" 2>/dev/null
-  ) | shuf -n 1
-
-  ;;
---select | -S)
-  :
-
-  ;;
-help | --help | -h)
-  USAGE
-  ;;
-*)
-  clear
-  exec fastfetch --logo-type alacritty
-  ;;
-=======
->>>>>>> 69937159eb182db9aea69eda92ef3140084cc4e8
 esac

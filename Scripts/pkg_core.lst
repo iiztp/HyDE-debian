@@ -24,8 +24,11 @@ pipx
 wl-clipboard
 
 # --------------------------------------------------- // Dependencies
+lua                                                    # lua interpreter, required by the hyprland configuration
 hyprpolkitagent                                        # authentication agent
 xdg-desktop-portal-hyprland                            # xdg desktop portal for hyprland
+xdg-desktop-portal-gtk                                 # file picker and dbus integration
+xdg-terminal-exec                                      # launches the preferred terminal (xdg-terminals.list)
 xdg-user-dirs                                          # Manage user directories like ~/Desktop and ~/Music
 parallel                                               # for parallel processing
 jq                                                     # for json processing
@@ -79,3 +82,11 @@ fzf                                                    # Command-line fuzzy find
 fastfetch                                              # system information fetch tool
 eza
 fzf
+
+# --------------------------------------------------- // HyDE
+lua5.5                                                 # runs HyDE's Lua scripts; same Lua as Debian's hyprland
+liblua5.5-dev                                          # headers the luarocks bootstrap builds rocks against
+luarocks                                               # installs lgi, argparse, dkjson, ... into ~/.local/state/hyde/lua_env
+libgirepository1.0-dev                                 # gobject-introspection headers the lgi rock is built against
+libssl-dev                                             # for the luasec rock
+python3-venv                                           # HyDE's python environment (~/.local/state/hyde/python_env)

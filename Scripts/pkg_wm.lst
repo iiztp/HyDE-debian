@@ -1,28 +1,29 @@
 # --------------------------------------------------- // Window Manager
-hyprwayland-scanner|git-cmake|v0.4.5|https://github.com/hyprwm/hyprwayland-scanner.git
-hyprutils|git-cmake|v0.12.0|https://github.com/hyprwm/hyprutils.git
-hyprlang|git-cmake|v0.6.8|https://github.com/hyprwm/hyprlang.git
-hyprland-protocols|git-meson|v0.7.0|https://github.com/hyprwm/hyprland-protocols.git
-hyprgraphics|git-cmake|v0.5.1|https://github.com/hyprwm/hyprgraphics.git
-hyprcursor|git-cmake|v0.1.13|https://github.com/hyprwm/hyprcursor.git
-hyprpicker|git-cmake|v0.4.6|https://github.com/hyprwm/hyprpicker.git
-hyprwire|git-cmake|v0.3.0|https://github.com/hyprwm/hyprwire.git
-aquamarine|git-cmake|v0.10.0|https://github.com/hyprwm/aquamarine.git
-hyprland|git-cmake|v0.54.3|https://github.com/hyprwm/hyprland.git
-hyprsunset|git-cmake|v0.3.3|https://github.com/hyprwm/hyprsunset.git
-hyprlock|git-cmake|v0.9.5|https://github.com/hyprwm/hyprlock.git
+# name|installer|version|url (git) or apt-get options (apt)|extra build options
+#
+# Debian packages the Hyprland stack at the version HyDE targets (Lua config,
+# Hyprland >= 0.57), so it comes from apt. Mixing it with source builds of
+# hyprutils/aquamarine/... installed into /usr breaks the ABI of whichever
+# side was installed first. Only what Debian does not ship is built here.
+hyprland|apt||
+hyprlock|apt||
+hyprpicker|apt||
+hyprsunset|apt||
+hyprland-guiutils|apt||
 dunst|apt||
 waybar|apt||
-awww|git-rust|v0.12.0|https://codeberg.org/LGFae/awww.git
 wlogout|apt||
-grim|git-meson|v1.5.0|https://gitlab.freedesktop.org/emersion/grim.git
-grimblast|grimblast|main|https://github.com/hyprwm/contrib.git
+grim|apt||
 slurp|apt||
-satty|git-make|v0.20.1|https://github.com/gabm/Satty.git   
-cliphist|go|latest|go.senan.xyz/cliphist
-wl-clip-persist|git-rust|v0.5.0|https://github.com/Linus789/wl-clip-persist.git
+cliphist|apt||
+rofi|apt||
+fish|apt||
 sddm-theme-breeze|apt||--no-install-recommends
-hyprtoolkit|git-cmake|v0.5.3|https://github.com/hyprwm/hyprtoolkit.git
-hyprland-guiutils|git-cmake|v0.2.1|https://github.com/hyprwm/hyprland-guiutils.git
-rofi|git-meson|2.0.0|https://github.com/davatorium/rofi.git
-fish|git-cmake|4.6.0|https://github.com/fish-shell/fish-shell.git
+
+# --------------------------------------------------- // Built from source
+# hyprquery: theme.switch.sh needs `hyq --dump`, which no tagged release has
+# yet (v0.6.8 and v0.6.8.r1 predate it), so this pins a commit on main.
+hyprquery|git-cmake|002af783eeb8c487a4bf90d75e5a804340557967|https://github.com/HyDE-Project/hyprquery.git|-DHYPRQUERY_DISTRO_BUILD=ON
+awww|git-rust|v0.12.1|https://codeberg.org/LGFae/awww.git
+satty|git-make|v0.21.1|https://github.com/gabm/Satty.git
+wl-clip-persist|git-rust|v0.5.0|https://github.com/Linus789/wl-clip-persist.git

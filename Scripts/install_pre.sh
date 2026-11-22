@@ -12,9 +12,18 @@ if ! source "${scrDir}/global_fn.sh"; then
 fi
 
 flg_DryRun=${flg_DryRun:-0}
+flg_Grub=${flg_Grub:-1}
+flg_Nvidia=${flg_Nvidia:-1}
+flg_Grub=${flg_Grub:-1}
+flg_Nvidia=${flg_Nvidia:-1}
+
+# Python environment setup. The installer runs the same function on its own for
+# a restore, which needs the environment without the bootloader and pacman
+# changes that follow here.
+setup_python_env || exit 1
 
 # grub
-if pkg_installed grub-common && [ -f /boot/grub/grub.cfg ]; then
+if [ "${flg_Grub}" -eq 1 ] && pkg_installed grub-common && [ -f /boot/grub/grub.cfg ]; then
     print_log -sec "bootloader" -b "detected :: " "grub..."
 
     if [ ! -f /etc/default/grub.hyde.bkp ] && [ ! -f /boot/grub/grub.hyde.bkp ]; then
@@ -27,6 +36,7 @@ if pkg_installed grub-common && [ -f /boot/grub/grub.cfg ]; then
                 print_log -g "[bootloader] " -b "configure :: " "nvidia detected, adding nvidia_drm.modeset=1 to boot option..."
                 gcld=$(grep "^GRUB_CMDLINE_LINUX_DEFAULT=" "/etc/default/grub" | cut -d'"' -f2 | sed 's/\b nvidia_drm.modeset=.\b//g')
                 [ "${flg_DryRun}" -eq 1 ] || sudo sed -i "/^GRUB_CMDLINE_LINUX_DEFAULT=/c\GRUB_CMDLINE_LINUX_DEFAULT=\"${gcld} nvidia_drm.modeset=1\"" /etc/default/grub
+                grub_changed=1
             else
                 print_log -g "[bootloader] " -b "skip :: " "nvidia detected, skipping nvidia_drm.modeset=1 to boot option..."
             fi
@@ -46,41 +56,34 @@ if pkg_installed grub-common && [ -f /boot/grub/grub.cfg ]; then
         else
             print_log -g "[bootloader] " -b "set :: " "grub theme // ${grubtheme}"
             echo ""
-            # shellcheck disable=SC2154
-            sudo mkdir -p /usr/share/grub/themes/
-            [ "${flg_DryRun}" -eq 1 ] || sudo tar -xzf "${cloneDir}/Source/arcs/Grub_${grubtheme}.tar.gz" -C /usr/share/grub/themes/
             grubfile="/etc/default/grub"
-            # Update or add GRUB_DEFAULT
-            if grep -q '^GRUB_DEFAULT=' $grubfile; then
-                sudo sed -i 's|^GRUB_DEFAULT=.*|GRUB_DEFAULT=saved|' $grubfile
-            else
-                echo 'GRUB_DEFAULT=saved' | sudo tee -a $grubfile
-            fi
 
-            # Update or add GRUB_GFXMODE
-            if grep -q '^GRUB_GFXMODE=' $grubfile; then
-                sudo sed -i 's|^GRUB_GFXMODE=.*|GRUB_GFXMODE=1280x1024x32,auto|' $grubfile
-            else
-                echo 'GRUB_GFXMODE=1280x1024x32,auto' | sudo tee -a $grubfile
-            fi
+            # Sets KEY=VALUE in the grub defaults, appending it when absent.
+            set_grub_key() {
+                if grep -q "^${1}=" "${grubfile}"; then
+                    sudo sed -i "s|^${1}=.*|${1}=${2}|" "${grubfile}"
+                else
+                    echo "${1}=${2}" | sudo tee -a "${grubfile}" >/dev/null
+                fi
+            }
 
-            # Update or add GRUB_THEME
-            if grep -q '^GRUB_THEME=' $grubfile; then
-                sudo sed -i "s|^GRUB_THEME=.*|GRUB_THEME=\"/usr/share/grub/themes/${grubtheme}/theme.txt\"|" $grubfile
-            else
-                echo "GRUB_THEME=\"/usr/share/grub/themes/${grubtheme}/theme.txt\"" | sudo tee -a $grubfile
+            if [ "${flg_DryRun}" -ne 1 ]; then
+                # shellcheck disable=SC2154
+                sudo mkdir -p /usr/share/grub/themes/
+                sudo tar -xzf "${cloneDir}/Source/arcs/Grub_${grubtheme}.tar.gz" -C /usr/share/grub/themes/
+                set_grub_key GRUB_DEFAULT saved
+                set_grub_key GRUB_GFXMODE "1280x1024x32,auto"
+                set_grub_key GRUB_THEME "\"/usr/share/grub/themes/${grubtheme}/theme.txt\""
+                set_grub_key GRUB_SAVEDEFAULT true
             fi
+            grub_changed=1
+        fi
 
-            # Update or add GRUB_SAVEDEFAULT
-            if grep -q '^GRUB_SAVEDEFAULT=' $grubfile; then
-                sudo sed -i 's|^GRUB_SAVEDEFAULT=.*|GRUB_SAVEDEFAULT=true|' $grubfile
-            else
-                echo 'GRUB_SAVEDEFAULT=true' | sudo tee -a $grubfile
-            fi
-
-            # Finally, update grub
+        # Regenerate once for either change; the nvidia parameter alone used to
+        # be written without ever reaching grub.cfg when no theme was picked.
+        # update-grub is Debian's wrapper around grub-mkconfig.
+        if [ "${grub_changed:-0}" -eq 1 ] && [ "${flg_DryRun}" -ne 1 ]; then
             sudo update-grub
-            [ "${flg_DryRun}" -eq 1 ] || sudo grub-mkconfig -o /boot/grub/grub.cfg
         fi
 
     else

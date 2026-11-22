@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+shopt -s extglob
 script_dir=$(dirname "$(realpath "$0")")
 if ! source "$script_dir/globalcontrol.sh"; then
     echo "Error: unable to source globalcontrol.sh..."
@@ -7,7 +8,7 @@ fi
 export VERBOSE="$4"
 set +e
 ask_help() {
-    cat << HELP
+    cat <<HELP
 Usage:
     $(print_log "$0 " -y "Theme-Name " -c "/Path/to/Configs")
     $(print_log "$0 " -y "Theme-Name " -c "https://github.com/User/Repository")
@@ -43,8 +44,8 @@ fi
 WALLBASH_DIRS=(
     "${XDG_CONFIG_HOME:-$HOME/.config}/hyde/wallbash"
     "${XDG_DATA_HOME:-$HOME/.local/share}/hyde/wallbash"
-    "$XDG_DATA_HOME/wallbash"
-    "$XDG_DATA_HOME/hyde/wallbash"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/wallbash"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/hyde/wallbash"
     "/usr/local/share/hyde/wallbash"
     "/usr/share/hyde/wallbash")
 THEME_NAME="$1"
@@ -56,9 +57,24 @@ else
         branch=${git_repo#*tree/}
         git_repo=${git_repo%/tree/*}
     else
-        branches_array=$(curl -s "https://api.github.com/repos/${git_repo#*://*/}/branches" | jq -r '.[].name')
-        branches_array=($branches_array)
-        if [[ ${#branches_array[@]} -le 1 ]]; then
+        # git protocol operations (unlike the GitHub REST API) are not subject
+        # to the 60 req/hour unauthenticated-caller limit, so branches are
+        # listed via `git ls-remote` instead of `curl .../branches | jq`
+        # (issue #2118: bulk theme imports were hitting that limit, and the
+        # unauthenticated curl/jq call also failed silently on error, leaving
+        # branch empty and `git clone -b ""` failing with an opaque message).
+        if ! branch_refs=$(git ls-remote --heads "$git_repo" 2>/dev/null); then
+            print_log -r "[ERROR] " "Could not reach '$git_repo' to list its branches"
+            exit 1
+        fi
+        branches_array=()
+        while IFS= read -r ref_line; do
+            [[ -n $ref_line ]] && branches_array+=("${ref_line#*refs/heads/}")
+        done <<<"$branch_refs"
+        if [[ ${#branches_array[@]} -eq 0 ]]; then
+            print_log -r "[ERROR] " "'$git_repo' has no branches"
+            exit 1
+        elif [[ ${#branches_array[@]} -eq 1 ]]; then
             branch=${branches_array[0]}
         else
             echo "Select a Branch"
@@ -78,15 +94,15 @@ else
     if [ -d "$THEME_DIR" ]; then
         print_log "Directory $THEME_DIR" -y " already exists. Using existing directory."
         if cd "$THEME_DIR"; then
-            git fetch --all &> /dev/null
-            git reset --hard "@{upstream}" &> /dev/null
-            cd - &> /dev/null || exit
+            git fetch --all &>/dev/null
+            git reset --hard "@{upstream}" &>/dev/null
+            cd - &>/dev/null || exit
         else
             print_log -y "Could not navigate to $THEME_DIR. Skipping git pull."
         fi
     else
         print_log "Directory $THEME_DIR does not exist. Cloning repository into new directory."
-        if ! git clone -b "$branch" --depth 1 "$git_repo" "$THEME_DIR" &> /dev/null; then
+        if ! git clone -b "$branch" --depth 1 "$git_repo" "$THEME_DIR" &>/dev/null; then
             print_log "Git clone failed"
             exit 1
         fi
@@ -95,7 +111,7 @@ fi
 print_log "Patching" -g " --// $THEME_NAME //-- " "from " -b "$THEME_DIR\n"
 FAV_THEME_DIR="$THEME_DIR/Configs/.config/hyde/themes/$THEME_NAME"
 [ ! -d "$FAV_THEME_DIR" ] && print_log -r "[ERROR] " "'$FAV_THEME_DIR'" -y " Do not Exist" && exit 1
-config=$(find -H "${WALLBASH_DIRS[@]}" -type f -path "*/theme*" -name "*.dcol" 2> /dev/null | awk '!seen[substr($0, match($0, /[^/]+$/))]++' | awk -v favTheme="$THEME_NAME" -F 'theme/' '{gsub(/\.dcol$/, ".theme"); print ".config/hyde/themes/" favTheme "/" $2}')
+config=$(find -H "${WALLBASH_DIRS[@]}" -type f -path "*/theme*" -name "*.dcol" 2>/dev/null | awk '!seen[substr($0, match($0, /[^/]+$/))]++' | awk -v favTheme="$THEME_NAME" -F 'theme/' '{gsub(/\.dcol$/, ".theme"); print ".config/hyde/themes/" favTheme "/" $2}')
 restore_list=""
 while IFS= read -r fileCheck; do
     [[ $LOG_LEVEL == "debug" ]] && print_log -n "[debug] " "fileCheck: $fileCheck"
@@ -107,23 +123,25 @@ while IFS= read -r fileCheck; do
     else
         print_log -y "[note] " "$fileCheck --> " -r "do not exist in " "$THEME_DIR/Configs/"
     fi
-done <<< "$config"
+done <<<"$config"
 if [ -f "$FAV_THEME_DIR/theme.dcol" ]; then
     print_log -n "[note] " "found theme.dcol to override wallpaper dominant colors"
     restore_list+="Y|Y|\${HOME}/.config/hyde/themes/$THEME_NAME|theme.dcol|hyprland\n"
 fi
 [[ $LOG_LEVEL == "debug" ]] && print_log -n "[debug] " "restore_list: $restore_list"
 readonly restore_list
-wallpapers=$(find -H "$FAV_THEME_DIR" -type f \( -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" \) ! -path "*/logo/*")
-wpCount="$(wc -l <<< "$wallpapers")"
+wallpapers=$(find -H "$FAV_THEME_DIR" -type f \( -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) ! -path "*/logo/*")
+wpCount="$(wc -l <<<"$wallpapers")"
 {
     [ -z "$wallpapers" ] && print_log -r "[ERROR] " "No wallpapers found" && exit_flag=true
 } || {
-    readonly wallpapers && print_log -g "\n[pass]  " "wallpapers :: [count] $wpCount (.gif+.jpg+.jpeg+.png)"
+    readonly wallpapers && print_log -g "\n[pass]  " "wallpapers :: [count] $wpCount (.gif+.jpg+.jpeg+.png+.webp)"
 }
+# Walk $THEME_DIR once for all tar archives instead of per-prefix
+all_tar_files=$(find -H "$THEME_DIR" -type f -name "*.tar.*" 2>/dev/null)
 if [ -d "$FAV_THEME_DIR/logo" ]; then
-    logos=$(find -H "$FAV_THEME_DIR/logo" -type f \( -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" \))
-    logosCount="$(wc -l <<< "$logos")"
+    logos=$(find -H "$FAV_THEME_DIR/logo" -type f \( -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \))
+    logosCount="$(wc -l <<<"$logos")"
     {
         [ -z "$logos" ] && print_log -y "[note] " "No logos found"
     } || {
@@ -168,17 +186,40 @@ check_tars() {
             grep "^[[:space:]]*\$NOTIFICATION[-_]FONT\s*=" "$FAV_THEME_DIR/hypr.theme" | cut -d '=' -f2 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
             ;;
         *) awk -F"[\"']" '/^[[:space:]]*exec[[:space:]]*=[[:space:]]*gsettings[[:space:]]*set[[:space:]]*org.gnome.desktop.interface[[:space:]]*'"$gsLow"'-theme[[:space:]]*/ {last=$2} END {print last}' "$FAV_THEME_DIR/hypr.theme" ;;
-    esac)"
+        esac)"
     gsVal=${gsVal:-$(awk -F"[\"']" '/^[[:space:]]*exec[[:space:]]*=[[:space:]]*gsettings[[:space:]]*set[[:space:]]*org.gnome.desktop.interface[[:space:]]*'"$gsLow"'-theme[[:space:]]*/ {last=$2} END {print last}' "$FAV_THEME_DIR/hypr.theme")}
     if [ -n "$gsVal" ]; then
         if [[ $gsVal =~ ^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$ ]]; then
             print_log -warn "Variable $gsVal detected! " "be sure $gsVal is set as a different name or on a different file, skipping check"
         else
+            # Theme authors commonly put a font style/size in the archive
+            # directory name while hypr.theme contains only the family (for
+            # example `SF Pro Rounded` vs `SF Pro Rounded Regular 10.5`).
+            # Compare trimmed names and accept an archive whose top-level
+            # directory starts with the configured value.
+            gsVal="${gsVal##+([[:space:]])}"
+            gsVal="${gsVal%%+([[:space:]])}"
             print_log -g "[pass]  " "hypr.theme :: [$gsLow]" -b " $gsVal"
-            trArc="$(find -H "$THEME_DIR" -type f -name "${inVal}_*.tar.*")"
-            [ -f "$trArc" ] && [ "$(echo "$trArc" | wc -l)" -eq 1 ] && trVal="$(basename "$(tar -tf "$trArc" | cut -d '/' -f1 | sort -u)")" && trVal="$(echo "$trVal" | grep -w "$gsVal")"
+            trArc="$(echo "$all_tar_files" | grep "/${inVal}_")"
+            trVal=""
+            if [ -f "$trArc" ] && [ "$(echo "$trArc" | wc -l)" -eq 1 ]; then
+                while IFS= read -r candidate; do
+                    candidate="${candidate%/}"
+                    if [[ "$candidate" == "$gsVal" || "$candidate" == "$gsVal "* || "$candidate" == "$gsVal-"* ]]; then
+                        trVal="$candidate"
+                        break
+                    fi
+                done < <(tar -tf "$trArc" | cut -d '/' -f1 | sort -u)
+            fi
             print_log -g "[pass]  " "../*.tar.* :: [$gsLow]" -b " $trVal"
-            [ "$trVal" != "$gsVal" ] && print_log -r "[ERROR] " "$gsLow set in hypr.theme does not exist in ${inVal}_*.tar.*" && exit_flag=true
+            if [ -z "$trVal" ]; then
+                if [ "$2" == "--mandatory" ]; then
+                    print_log -r "[ERROR] " "$gsLow set in hypr.theme does not exist in ${inVal}_*.tar.*"
+                    exit_flag=true
+                else
+                    print_log -y "[note] " "$gsLow package for '$gsVal' is missing, continuing..."
+                fi
+            fi
         fi
     else
         [ "$2" == "--mandatory" ] && print_log -r "[ERROR] " "hypr.theme :: [$gsLow]" -r " Not Found" && exit_flag=true && return 0
@@ -197,18 +238,18 @@ check_tars Menu-Font
 check_tars Notification-Font
 print_log "" && [[ $exit_flag == true ]] && exit 1
 declare -A archive_map=(
-         ["Gtk"]="$HOME/.local/share/themes"
-         ["Icon"]="$HOME/.local/share/icons"
-         ["Cursor"]="$HOME/.local/share/icons"
-         ["Sddm"]="/usr/share/sddm/themes"
-         ["Font"]="$HOME/.local/share/fonts"
-         ["Document-Font"]="$HOME/.local/share/fonts"
-         ["Monospace-Font"]="$HOME/.local/share/fonts"
-         ["Bar-Font"]="$HOME/.local/share/fonts"
-         ["Menu-Font"]="$HOME/.local/share/fonts"
-         ["Notification-Font"]="$HOME/.local/share/fonts")
+    ["Gtk"]="$HOME/.local/share/themes"
+    ["Icon"]="$HOME/.local/share/icons"
+    ["Cursor"]="$HOME/.local/share/icons"
+    ["Sddm"]="/usr/share/sddm/themes"
+    ["Font"]="$HOME/.local/share/fonts"
+    ["Document-Font"]="$HOME/.local/share/fonts"
+    ["Monospace-Font"]="$HOME/.local/share/fonts"
+    ["Bar-Font"]="$HOME/.local/share/fonts"
+    ["Menu-Font"]="$HOME/.local/share/fonts"
+    ["Notification-Font"]="$HOME/.local/share/fonts")
 for prefix in "${!archive_map[@]}"; do
-    tarFile="$(find -H "$THEME_DIR" -type f -name "${prefix}_*.tar.*")"
+    tarFile="$(echo "$all_tar_files" | grep "/${prefix}_")"
     [ -f "$tarFile" ] || continue
     tgtDir="${archive_map[$prefix]}"
     if [[ $tgtDir =~ /(usr|usr\/local)\/share/ && -d /run/current-system/sw/share/ ]]; then
@@ -230,7 +271,7 @@ for prefix in "${!archive_map[@]}"; do
         tar -xf "$tarFile" -C "$tgtDir"
     else
         print_log -y "Not writable. Extracting as root: $tgtDir"
-        if ! sudo tar -xf "$tarFile" -C "$tgtDir" 2> /dev/null; then
+        if ! sudo tar -xf "$tarFile" -C "$tgtDir" 2>/dev/null; then
             print_log -r "Extraction by root FAILED. Giving up..."
             print_log "The above error can be ignored if the '$tgtDir' is not writable..."
         fi
@@ -241,7 +282,7 @@ theme_wallpapers="$confDir/hyde/themes/$THEME_NAME/wallpapers"
 [ ! -d "$theme_wallpapers" ] && mkdir -p "$theme_wallpapers"
 while IFS= read -r walls; do
     cp -f "$walls" "$theme_wallpapers"
-done <<< "$wallpapers"
+done <<<"$wallpapers"
 theme_logos="$confDir/hyde/themes/$THEME_NAME/logo"
 if [ -n "$logos" ]; then
     [ ! -d "$theme_logos" ] && mkdir -p "$theme_logos"
@@ -251,11 +292,11 @@ if [ -n "$logos" ]; then
         else
             print_log -y "[note] " "$logo --> do not exist"
         fi
-    done <<< "$logos"
+    done <<<"$logos"
 fi
-echo -en "$restore_list" > "$THEME_DIR/restore_cfg.lst"
+echo -en "$restore_list" >"$THEME_DIR/restore_cfg.lst"
 print_log -g "\n[exec] " "restore.config.sh \"$THEME_DIR/restore_cfg.lst\" \"$THEME_DIR/Configs\" \"$THEME_NAME\"\n"
-bash "$script_dir/restore.config.sh" "$THEME_DIR/restore_cfg.lst" "$THEME_DIR/Configs" "$THEME_NAME" &> /dev/null || {
+bash "$script_dir/restore.config.sh" "$THEME_DIR/restore_cfg.lst" "$THEME_DIR/Configs" "$THEME_NAME" &>/dev/null || {
     print_log -r "[ERROR] " "restore.config.sh failed"
     exit 1
 }

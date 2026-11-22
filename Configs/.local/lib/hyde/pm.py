@@ -17,7 +17,13 @@ from pathlib import Path
 from types import ModuleType
 from typing import Callable, Iterable, Sequence
 
-PMS = ["paru", "yay", "pacman", "apt", "dnf", "zypper", "apk", "brew", "scoop", "flatpak"]
+# Add parent directory to path for absolute imports
+_BASE_DIR = Path(__file__).resolve().parent
+if str(_BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(_BASE_DIR))
+
+from package_managers.meta import PMMetadata, DEFAULT_META
+
 PACKAGE_ENTRY = tuple[str, str | None, str | None, str | None]
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _MANAGER_CACHE: dict[str, ModuleType] = {}
@@ -37,6 +43,7 @@ class ManagerContext:
     name: str
     color_mode: str
     cache_dir: Path
+    no_confirm: bool = False
 
     def run(
         self,
@@ -47,14 +54,40 @@ class ManagerContext:
         env: dict[str, str] | None = None,
         cwd: str | Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(  # noqa: PLW1510
-            list(args),
-            check=check,
-            capture_output=capture,
-            text=True,
-            env=env,
-            cwd=str(cwd) if cwd is not None else None,
-        )
+        if env is None:
+            env = os.environ.copy()
+        # Force LANG and LC_ALL to C only when the output is captured and parsed.
+        # Interactive commands keep the user's locale so progress bars render.
+        if capture:
+            env["LANG"] = "C"
+            env["LC_ALL"] = "C"
+        # Support PACKAGE_MANAGER_NO_CONFIRM for all package_managers
+        if self.no_confirm:
+            env["PACKAGE_MANAGER_NO_CONFIRM"] = "1"
+        # Sanitize environment: remove any variable containing NUL bytes
+        env = {k: v for k, v in env.items() if isinstance(v, str) and "\x00" not in v}
+        # Debug: print environment to help diagnose paru issues
+        if os.environ.get("PM_DEBUG_ENV") == "1":
+            print("[pm.py] Environment for subprocess:")
+            for k, v in env.items():
+                print(f"[pm.py]   {k}={v}")
+        try:
+            result = subprocess.run(
+                list(args),
+                check=check,
+                capture_output=capture,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                cwd=str(cwd) if cwd is not None else None,
+            )
+            return result
+        except subprocess.CalledProcessError as e:
+            print(f"\n[pm.py] Command failed: {' '.join(args)}", file=sys.stderr)
+            if hasattr(e, 'stderr') and e.stderr:
+                print(f"[pm.py] stderr:\n{e.stderr}", file=sys.stderr)
+            raise
 
     def capture(self, args: Sequence[str], **kwargs: object) -> str:
         return self.run(args, capture=True, **kwargs).stdout
@@ -67,14 +100,18 @@ class PMState:
     ctx: ManagerContext
     colors: ColorProfile
     script_path: Path
+    no_confirm: bool = False
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
-        description="Package manager wrapper over multiple backends.",
+        description="Package manager wrapper over multiple package_managers.",
     )
     parser.add_argument("--pm", dest="force_pm", help="Force package manager to use a specific backend.")
-    subparsers = parser.add_subparsers(dest="action", required=True)
+    parser.add_argument("--available", dest="available", action="store_true", help="List available package managers and exit.")
+    parser.add_argument("--no-confirm", dest="no_confirm", action="store_true", help="Do not ask for confirmation when installing/removing packages.")
+    subparsers = parser.add_subparsers(dest="action", required=False)
 
     def add_cmd(name: str, action: str, *, aliases: Sequence[str] = (), help_text: str) -> argparse.ArgumentParser:
         cmd = subparsers.add_parser(
@@ -127,6 +164,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if getattr(args, "available", False):
+        print_available_managers()
+        return
+
+    # Check PACKAGE_MANAGER_NO_CONFIRM env variable
+    env_no_confirm = os.environ.get("PACKAGE_MANAGER_NO_CONFIRM", "").lower() in ("1", "true", "yes", "on")
+    no_confirm = args.no_confirm or env_no_confirm
+
+    if args.action is None:
+        parser.error("the following arguments are required: action")
+
     pm_name = determine_pm(args.force_pm)
     color_mode = os.environ.get("PM_COLOR")
     if not color_mode:
@@ -134,38 +182,103 @@ def main(argv: Sequence[str] | None = None) -> None:
     pm_module = load_manager(pm_name)
     cache_dir = Path(os.environ.get("XDG_CACHE_DIR", Path.home() / ".cache")) / "pm" / pm_name
     cache_dir.mkdir(parents=True, exist_ok=True)
-    ctx = ManagerContext(pm_name, color_mode, cache_dir)
+    ctx = ManagerContext(pm_name, color_mode, cache_dir, no_confirm=no_confirm)
     state = PMState(
         name=pm_name,
         module=pm_module,
         ctx=ctx,
         colors=build_color_profile(color_mode),
         script_path=Path(__file__).resolve(),
+        no_confirm=no_confirm,
     )
 
     handler = COMMAND_HANDLERS[args.action]
     handler(state, args)
 
 
+def _discover_managers() -> list[tuple[str, PMMetadata]]:
+    """Discover all available package manager modules and their metadata."""
+    managers = []
+    pm_dir = Path(__file__).parent / "package_managers"
+    for py_file in pm_dir.glob("*.py"):
+        if py_file.name == "__init__.py":
+            continue
+        name = py_file.stem
+        if not shutil.which(name):
+            continue
+        module = load_manager(name)
+        meta = getattr(module, "META", DEFAULT_META)
+        if not meta.name:
+            meta.name = name
+        managers.append((name, meta))
+    return managers
+
+
+def list_available_managers() -> list[str]:
+    """Return available managers sorted by priority."""
+    managers = _discover_managers()
+
+    # Sort by priority (lower = higher priority), then by name for stability
+    managers.sort(key=lambda m: (m[1].priority, m[0]))
+
+    # Group by priority level and resolve conflicts within each group
+    selected = []
+    current_priority = None
+    group = []
+
+    for name, meta in managers:
+        if current_priority is None or meta.priority == current_priority:
+            group.append((name, meta))
+            current_priority = meta.priority
+        else:
+            # Process the previous group
+            selected.extend(_resolve_conflicts_in_group(group))
+            group = [(name, meta)]
+            current_priority = meta.priority
+
+    # Process the last group
+    if group:
+        selected.extend(_resolve_conflicts_in_group(group))
+
+    return [name for name, _ in selected]
+
+
+def _resolve_conflicts_in_group(group: list[tuple[str, PMMetadata]]) -> list[tuple[str, PMMetadata]]:
+    """Resolve conflicts within a priority group - keep highest priority (which is same for all)."""
+    selected = []
+    for name, meta in group:
+        overridden = False
+        for sel_name, sel_meta in selected:
+            if name in sel_meta.conflicts:
+                overridden = True
+                break
+        if not overridden:
+            selected.append((name, meta))
+    return selected
+
+
+def print_available_managers() -> None:
+    for manager in list_available_managers():
+        print(manager)
+
+
 def determine_pm(forced: str | None) -> str:
     if forced:
-        if forced not in PMS:
-            die(f"forced package manager '{forced}' is not supported")
         ensure_command(forced)
         return forced
     env_pm = os.environ.get("PM")
-    if env_pm and env_pm in PMS and shutil.which(env_pm):
+    if env_pm and shutil.which(env_pm):
         return env_pm
-    for name in PMS:
-        if shutil.which(name):
-            return name
-    die("no supported package manager found (%s)" % " ".join(PMS))
+    # Use the first available manager (highest priority after conflict resolution)
+    for name in list_available_managers():
+        return name
+    die("no supported package manager found")
 
 
 def load_manager(name: str) -> ModuleType:
     if name in _MANAGER_CACHE:
         return _MANAGER_CACHE[name]
-    module_path = Path(__file__).with_name("pm") / f"{name}.py"
+    module_path = Path(__file__).parent / "package_managers" / f"{name}.py"
     if not module_path.is_file():
         die(f"missing manager module for '{name}'")
     spec = spec_from_file_location(f"pm_handlers.{name}", module_path)
@@ -221,8 +334,15 @@ def handle_info(state: PMState, package: str) -> None:
 
 def handle_list(state: PMState, source: str) -> None:
     entries = get_entries(state, source)
-    for line in format_entries(entries, source, state.colors):
-        print(line)
+    try:
+        for line in format_entries(entries, source, state.colors):
+            print(line)
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        sys.exit(0)
 
 
 def handle_search_command(state: PMState, source: str) -> None:
@@ -467,7 +587,20 @@ def strip_ansi(value: str) -> str:
 
 def call_module(state: PMState, func_name: str, *args: object):
     func = getattr(state.module, func_name)
-    return func(state.ctx, *args)
+    import inspect
+    sig = inspect.signature(func)
+    try:
+        if 'no_confirm' in sig.parameters:
+            return func(state.ctx, *args, no_confirm=state.no_confirm)
+        return func(state.ctx, *args)
+    except subprocess.CalledProcessError as e:
+        # For list/list_all/list_installed, display error but continue gracefully
+        if func_name in {"list", "list_all", "list_installed"}:
+            print(f"[pm.py] Command failed: {e.cmd}", file=sys.stderr)
+            if hasattr(e, 'stderr') and e.stderr:
+                print(f"[pm.py] stderr:\n{e.stderr}", file=sys.stderr)
+            return []
+        raise
 
 
 def ensure_command(name: str) -> None:
