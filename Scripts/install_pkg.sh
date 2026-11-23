@@ -123,7 +123,11 @@ fi
 echo ""
 echo -e "\033[0;35m[o]\033[0m Installing WM packages..."
 echo ""
-while IFS='|' read -r name script version argument extra; do
+# The list is read on fd 3, not stdin: the installers inherit stdin, and once
+# apt really installs something, dpkg hooks (needrestart, apt-listchanges,
+# debconf) read it and swallowed the rest of the list, so the loop ended
+# after the first package that was not installed yet.
+while IFS='|' read -r name script version argument extra <&3; do
     name="${name//[[:blank:]]/}"
     script="${script//[[:blank:]]/}"
     version="${version//[[:blank:]]/}"
@@ -145,13 +149,14 @@ while IFS='|' read -r name script version argument extra; do
     if ! (cd "${scrDir}" && bash "./installers/${script}.sh" "${name}" "${argument}" "${version}" ${extra}); then
         echo -e "\033[0;31m[error]\033[0m ${name} failed to install with ${script}..."
     fi
-done < <(cut -d '#' -f 1 "${scrDir}/pkg_wm.lst")
+done 3< <(cut -d '#' -f 1 "${scrDir}/pkg_wm.lst")
 
 # Install extra
 echo ""
 echo -e "\033[0;35m[o]\033[0m Installing extra packages..."
 echo ""
-while read -r input; do
+# fd 3 for the same reason as the WM loop above.
+while read -r input <&3; do
     if is_blacklisted "${input}"; then
         echo -e "\033[0;33m[skip]\033[0m ${input} is blacklisted..."
         continue
@@ -164,4 +169,4 @@ while read -r input; do
     [ "${flg_DryRun}" -eq 1 ] && continue
     bash "${scrDir}/extras/${input}.sh" ||
         echo -e "\033[0;31m[error]\033[0m ${input} failed to install..."
-done < <(list_names "${scrDir}/pkg_extra.lst")
+done 3< <(list_names "${scrDir}/pkg_extra.lst")
