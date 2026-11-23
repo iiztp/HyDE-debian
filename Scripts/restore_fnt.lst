@@ -1,16 +1,28 @@
-# Tarball list to be extracted to target directory
+# Archives to extract into a target directory.
+#
+#   name|target                  Source/arcs/<name>.tar.gz, extracted into target
+#   name|target|url|sha256       downloaded (cached in ~/.cache/hyde/arcs), checked
+#                                against sha256, and its contents (without a single
+#                                top-level folder) copied into target
+#
+# Upstream HyDE dropped the font and cursor tarballs from Source/arcs and now
+# downloads them (Scripts/dots/archives.toml); the URLs below are the same
+# pinned releases. Noto Sans CJK and Cantarell come from Debian instead
+# (fonts-noto-cjk, fonts-cantarell in pkg_core.lst), as does the X cursor theme
+# system-wide (bibata-cursor-theme). Material Design icons ship inside the
+# Nerd Fonts now.
 
 Font_FiraCode|$HOME/.local/share/fonts
 Font_NerdFiraCode|$HOME/.local/share/fonts
 Font_FiraSans|$HOME/.local/share/fonts
-Font_CascadiaCove|$HOME/.local/share/fonts
-Font_MaterialDesign|$HOME/.local/share/fonts
-Font_JetBrainsMono|$HOME/.local/share/fonts
-Font_MapleNerd|$HOME/.local/share/fonts
-Font_MononokiNerd|$HOME/.local/share/fonts
-Font_NotoSansCJK|$HOME/.local/share/fonts
-Font_NotoSansCJK|/usr/local/share/fonts
-Cursor_BibataIce|/usr/local/share/icons
-Cursor_BibataIce|$HOME/.local/share/icons
 Gtk_Wallbash|$HOME/.local/share/themes
 Icon_Wallbash|$HOME/.local/share/icons
+
+CaskaydiaCove|$HOME/.local/share/fonts/CaskaydiaCove|https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/CascadiaCode.tar.xz|804b3d311665a059140466fe142cc76cf14ef0695b7c4d3a174f7f8fba46b6e3
+JetBrainsMono|$HOME/.local/share/fonts/JetBrainsMono|https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.tar.xz|ef552a3e638f25125c6ad4c51176a6adcdce295ab1d2ffacf0db060caf8c1582
+Mononoki|$HOME/.local/share/fonts/Mononoki|https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/Mononoki.tar.xz|5c9b3035d45aabfe1fb3ce5e3028130043398cecc1409b20fe8273692192726e
+MapleMono|$HOME/.local/share/fonts/MapleMono|https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMono-TTF-AutoHint.zip|c83b45a07dcdceacbd49986a862b56f60f31c8b976546faea1a3f2ba3dba4035
+
+# X cursors and the hyprcursor build of the same theme share one directory.
+Bibata-Modern-Ice|$HOME/.local/share/icons/Bibata-Modern-Ice|https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Ice.tar.xz|a68cae60c4dc706350e194ebc91c5fe48bc7bc9d59e119555834a2a7ee5078ef
+Bibata-Modern-Ice-hyprcursor|$HOME/.local/share/icons/Bibata-Modern-Ice|https://github.com/LOSEARDES77/Bibata-Cursor-hyprcursor/releases/download/1.0/hypr_Bibata-Modern-Ice.tar.gz|dedb46e879ebf533edbc88886d0aec4a876ee62655e18eb6c5a2af42691d2cf8

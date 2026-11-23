@@ -37,6 +37,9 @@ imagemagick                                            # for image processing
 ffmpegthumbs                                           # for dolphin video thumbnails
 kde-cli-tools                                          # for dolphin file type defaults
 fonts-noto-color-emoji                                 # emoji font
+fonts-noto-cjk                                         # CJK glyphs (was Font_NotoSansCJK)
+fonts-cantarell                                        # HyDE's default UI font
+xz-utils                                               # restore_fnt.sh unpacks .tar.xz downloads
 bibata-cursor-theme
 gir1.2-playerctl-2.0
 inotify-tools
