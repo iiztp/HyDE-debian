@@ -1,5 +1,5 @@
-// The fingerprint. Its ridges are also the timer: they light up from the core
-// when the reader starts listening and go out from the edge as time runs out.
+// The fingerprint. It is lit while the reader listens. After typing, its ridges
+// fill up from the core until the reader is back.
 
 import QtQuick
 import QtQuick.Shapes
@@ -19,34 +19,45 @@ Item {
     property real lit: 0
     property string tone: "scan"
 
-    function listen(seconds) {
+    function listen() {
         tone = "scan";
-        countdown.stop();
-        rest.duration = Math.max(0, seconds * 1000 - rise.duration);
-        countdown.start();
+        fill.stop();
+        rise.restart();
     }
 
     // Lights the core only: the reader has been asked for but is not ready.
     function wake() {
         tone = "scan";
-        countdown.stop();
-        lit = 3;
+        fill.stop();
+        rise.stop();
+        lit = Math.max(lit, 3);
+    }
+
+    // Goes dark, then fills up over the given time.
+    function refill(ms) {
+        tone = "scan";
+        rise.stop();
+        fill.duration = ms;
+        fill.restart();
     }
 
     function fail() {
-        countdown.stop();
+        fill.stop();
+        rise.stop();
         tone = "bad";
         lit = ridges;
     }
 
     function accept() {
-        countdown.stop();
+        fill.stop();
+        rise.stop();
         tone = "good";
         lit = ridges;
     }
 
     function sleep() {
-        countdown.stop();
+        fill.stop();
+        rise.stop();
         lit = 0;
     }
 
@@ -126,24 +137,21 @@ Item {
         return Qt.point(width / 2 + wx * unit, height / 2 + wy * unit);
     }
 
-    SequentialAnimation {
-        id: countdown
-        NumberAnimation {
-            id: rise
-            target: finger
-            property: "lit"
-            to: finger.ridges
-            duration: 450
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
-            id: rest
-            target: finger
-            property: "lit"
-            to: 0
-        }
+    NumberAnimation {
+        id: rise
+        target: finger
+        property: "lit"
+        to: finger.ridges
+        duration: 450
+        easing.type: Easing.OutCubic
     }
-
+    NumberAnimation {
+        id: fill
+        target: finger
+        property: "lit"
+        from: 0
+        to: finger.ridges
+    }
     Repeater {
         model: finger.ridges
 

@@ -21,9 +21,9 @@ export log_section="fingerprint"
 
 # SDDM sends one password and cannot offer a choice, so an empty password is what
 # asks for the finger. grep succeeds when something was typed, which skips the
-# reader: a normal login does not wait for it, still unlocks the keyring, and a
-# mistyped password fails right away. common-auth has the last word.
-pamSddm='auth    [success=2 default=ignore]    pam_unix.so nullok\nauth    [success=1 default=ignore]    pam_exec.so quiet expose_authtok /usr/bin/grep -qz .\nauth    sufficient    pam_fprintd.so max-tries=3 timeout=10'
+# reader and leaves it to common-auth, as before. Without a finger the login
+# ends right there: common-auth would only add its delay for wrong passwords.
+pamSddm='auth    [success=2 default=ignore]    pam_exec.so quiet expose_authtok /usr/bin/grep -qz .\nauth    sufficient    pam_fprintd.so max-tries=3 timeout=30\nauth    requisite    pam_deny.so'
 # sudo asks for the finger first, then for the password.
 pamSudo='auth    sufficient    pam_fprintd.so max-tries=1 timeout=10'
 
@@ -31,6 +31,13 @@ pamSudo='auth    sufficient    pam_fprintd.so max-tries=1 timeout=10'
 # file or through common-auth (pam-auth-update --enable fprintd).
 pam_enabled() {
     grep -qsE '^[^#]*pam_fprintd\.so' "/etc/pam.d/$1" /etc/pam.d/common-auth
+}
+
+# True when the lines "$2" are in the PAM service "$1", right before common-auth.
+pam_current() {
+    local lines
+    lines="$(printf '%b' "$2")"
+    [ "$(grep -s -B "$(wc -l <<<"${lines}")" '^@include common-auth' "/etc/pam.d/$1" | head -n -1)" = "${lines}" ]
 }
 
 # Adds the lines "$2" to the PAM service "$1", right before common-auth.
@@ -42,6 +49,16 @@ enable_pam() {
         print_log -y "skip :: " "${service} is not installed"
         return 0
     fi
+    if pam_current "${service}" "${lines}"; then
+        print_log -y "skip :: " "${service} already accepts fingerprints"
+        return 0
+    fi
+    # Lines from an earlier version of this script are replaced.
+    if [ "${service}" = sddm ] && grep -q 'pam_exec\.so quiet expose_authtok /usr/bin/grep -qz \.$' "${file}"; then
+        sudo sed -i -E -e '/^auth +\[success=[12] default=ignore\] +(pam_unix\.so nullok|pam_exec\.so quiet expose_authtok \/usr\/bin\/grep -qz \.)$/d' \
+            -e '/^auth +sufficient +pam_fprintd\.so max-tries=[0-9]+ timeout=[0-9]+$/d' \
+            -e '/^auth +requisite +pam_deny\.so$/d' "${file}" || return 1
+    fi
     if pam_enabled "${service}"; then
         print_log -y "skip :: " "${service} already accepts fingerprints"
         return 0
@@ -51,7 +68,7 @@ enable_pam() {
         print_log -warn "${service}" "unexpected ${file}, left unchanged"
         return 1
     fi
-    if sudo cp -p "${file}" "${backup}" &&
+    if { [ -e "${backup}" ] || sudo cp -p "${file}" "${backup}"; } &&
         sudo sed -i "/^@include common-auth/i ${lines}" "${file}"; then
         print_log -g "enabled :: " "${service} (previous file: ${backup})"
     else
@@ -66,6 +83,10 @@ sddmThemes="/usr/share/sddm/themes"
 sddmTheme="ridgeline"
 sddmThemeConf="/etc/sddm.conf.d/zz-${sddmTheme}.conf"
 sddmThemeUser="${sddmThemes}/${sddmTheme}/theme.conf.user"
+# Lets the theme stop the reader when the user types, see Main.qml. It asks by
+# writing to a file, which QML only does when told that it may.
+stopUnit="ridgeline-stop"
+sddmConf="[General]\nGreeterEnvironment=QML_XHR_ALLOW_FILE_WRITE=1\n\n[Theme]\nCurrent=${sddmTheme}"
 
 # The accounts the theme offers the reader to.
 theme_users() {
@@ -73,8 +94,18 @@ theme_users() {
 }
 
 theme_installed() {
-    [ -f "${sddmThemes}/${sddmTheme}/Main.qml" ] && [ -f "${sddmThemeConf}" ] &&
+    [ "$(cat "${sddmThemeConf}" 2>/dev/null)" = "$(printf '%b' "${sddmConf}")" ] &&
+        diff -rq -x theme.conf.user "${cloneDir}/Source/sddm/${sddmTheme}" "${sddmThemes}/${sddmTheme}" &>/dev/null &&
+        cmp -s "${cloneDir}/Source/sddm/${stopUnit}.path" "/etc/systemd/system/${stopUnit}.path" &&
+        cmp -s "${cloneDir}/Source/sddm/${stopUnit}.service" "/etc/systemd/system/${stopUnit}.service" &&
         [[ " $(theme_users) " == *" ${USER} "* ]]
+}
+
+# Without this a password typed while the reader listens waits for its timeout.
+install_stop_unit() {
+    sudo install -m 644 "${cloneDir}/Source/sddm/${stopUnit}."{path,service} /etc/systemd/system/ &&
+        sudo systemctl daemon-reload &&
+        sudo systemctl enable --now "${stopUnit}.path"
 }
 
 install_theme() {
@@ -101,7 +132,8 @@ install_theme() {
         { grep -qs '^fingerprintUsers=' "${sddmThemeUser}" ||
             printf '[General]\nfingerprintUsers=\n' | sudo tee -a "${sddmThemeUser}" >/dev/null; } &&
         sudo sed -i "s/^fingerprintUsers=.*/fingerprintUsers=${users}/" "${sddmThemeUser}" &&
-        printf '[Theme]\nCurrent=%s\n' "${sddmTheme}" | sudo tee "${sddmThemeConf}" >/dev/null; then
+        install_stop_unit &&
+        printf '%b\n' "${sddmConf}" | sudo tee "${sddmThemeConf}" >/dev/null; then
         print_log -g "enabled :: " "SDDM theme ${sddmTheme} (remove ${sddmThemeConf} to go back)"
     else
         print_log -err "sddm" "could not install the theme ${sddmTheme}"
@@ -147,7 +179,7 @@ if [ -n "${use_default:-}" ]; then
 fi
 
 if grep -q '^ - #' <<<"${enrolled}"; then
-    if pam_enabled sddm && pam_enabled sudo && theme_installed; then
+    if pam_current sddm "${pamSddm}" && pam_enabled sudo && theme_installed; then
         print_log -y "skip :: " "fingerprint login is already set up"
         exit 0
     fi
@@ -166,6 +198,6 @@ failed=0
 enable_pam sddm "${pamSddm}" || failed=1
 enable_pam sudo "${pamSudo}" || failed=1
 install_theme || failed=1
-print_log -b "login :: " "leave the password empty, press Enter, then touch the reader"
+print_log -b "login :: " "touch the reader, or type your password: the login screen takes both"
 print_log -b "note :: " "a fingerprint cannot unlock the keyring or an encrypted disk, those still ask for a password"
 exit "${failed}"

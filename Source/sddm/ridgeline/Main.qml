@@ -1,8 +1,12 @@
 // Ridgeline: log in with a finger or a password.
 //
-// SDDM hands PAM one password and only passes PAM's messages back, so an empty
-// password is what asks for the reader (see setup_fprint.sh). The button always
-// says which of the two Enter is about to do.
+// The reader listens by default. Typing stops it and brings up the password
+// field; after three quiet seconds the reader takes over again.
+//
+// SDDM hands PAM one password, runs one login at a time and cannot cancel it.
+// So an empty password is what asks for the reader, and the reader is stopped
+// by writing to a file: ridgeline-stop.path sees that and stops fprintd, which
+// ends the login (see setup_fprint.sh).
 
 import QtQuick
 
@@ -40,15 +44,27 @@ Rectangle {
     property var user: users.count > userIndex ? users.itemAt(userIndex) : null
     readonly property bool canTouch: user !== null && String(config.fingerprintUsers || "").split(/[\s,]+/).includes(user.login)
 
-    // idle: waiting for the user. checking: PAM has the password, or is
-    // waking the reader. touch: the reader is listening. granted: logged in.
+    // Only one screen talks to SDDM, the others would answer the same messages.
+    readonly property bool active: primaryScreen
+
+    // idle: no login is running. checking: PAM is busy, with the password or
+    // with waking the reader. touch: the reader listens. granted: logged in.
     property string phase: "idle"
+    // The running login is for the reader.
     property bool touching: false
-    property bool timedOut: false
+    property bool stopping: false
     property int misses: 0
-    // A password entered while the reader was listening. SDDM drops a login
-    // that arrives during another one, so it waits for that one to end.
+    // Times in a row that the reader ended before it listened.
+    property int faults: 0
+    // The reader is what the screen shows, also while it starts again.
+    property bool reading: false
+    // Nobody is there: the reader is off until something moves.
+    property bool resting: false
+    // The password goes in once the reader has stopped.
     property bool queued: false
+    // When the last login ended. It needs a moment to exit: SDDM ignores a new
+    // one until then.
+    property real endedAt: 0
     property string note
     property bool noteIsError: false
 
@@ -57,91 +73,195 @@ Rectangle {
         noteIsError = isError === true;
     }
 
+    function tooSoon() {
+        return Date.now() - endedAt < 280;
+    }
+
+    function startReader() {
+        if (!active || phase !== "idle" || user === null || !canTouch) {
+            return;
+        }
+        // The daemon is not connected yet, or still busy.
+        if (sddm.hostName === "" || tooSoon()) {
+            again.restart();
+            return;
+        }
+        quiet.stop();
+        touching = true;
+        stopping = false;
+        resting = false;
+        misses = 0;
+        phase = "checking";
+        if (!reading) {
+            reading = true;
+            finger.wake();
+        }
+        watchdog.watch(6);
+        sddm.login(user.login, "", sessionIndex);
+    }
+
+    function stopReader() {
+        if (!touching || phase === "idle" || phase === "granted") {
+            return;
+        }
+        stopping = true;
+        const request = new XMLHttpRequest();
+        request.open("PUT", "file://" + config.stopFile);
+        request.send(String(Date.now()));
+        repeatStop.restart();
+    }
+
+    // The user is doing something else than touching the reader.
+    function handsOn() {
+        say("");
+        resting = false;
+        reading = false;
+        rest.restart();
+        if (canTouch) {
+            stopReader();
+            quiet.restart();
+            finger.refill(quiet.interval + 700);
+        }
+    }
+
     function submit() {
         if (phase === "granted" || user === null) {
             return;
         }
-        if (phase !== "idle") {
-            if (touching && password.text !== "") {
-                queued = true;
-                say("Your password goes in as soon as the reader stops");
+        rest.restart();
+        if (password.text === "") {
+            if (canTouch) {
+                faults = 0;
+                say("");
+                startReader();
+            } else {
+                say("Type your password");
             }
             return;
         }
-        if (password.text === "" && !canTouch) {
-            say("Type your password");
+        if (phase !== "idle") {
+            if (touching) {
+                queued = true;
+                reading = false;
+                stopReader();
+            }
             return;
         }
-        touching = password.text === "";
-        timedOut = false;
-        misses = 0;
+        if (tooSoon()) {
+            queued = true;
+            resend.restart();
+            return;
+        }
+        quiet.stop();
+        again.stop();
+        finger.sleep();
+        reading = false;
+        touching = false;
         phase = "checking";
         say("");
-        if (touching) {
-            finger.wake();
-        }
-        watchdog.restart();
+        watchdog.watch(25);
         sddm.login(user.login, password.text, sessionIndex);
     }
 
-    // PAM asked for something, or told something.
+    // A message from PAM. They come in the system's language, so what they
+    // mean is told from when they come, not from what they say.
     function heard(message) {
-        if (/timed out/i.test(message)) {
-            timedOut = true;
-            finger.sleep();
+        if (!touching) {
+            say(message);
+            watchdog.watch(25);
+        } else if (phase === "touch") {
+            // The time is up, PAM ends the login next.
             phase = "checking";
-        } else if (/finger/i.test(message)) {
+            watchdog.watch(6);
+        } else {
             phase = "touch";
-            if (!touching) {
-                touching = true;
-                say("Wrong password. You can touch the reader instead", true);
+            faults = 0;
+            watchdog.watch(45);
+            if (stopping) {
+                stopReader();
+                return;
+            }
+            if (misses === 0) {
+                say("");
             }
             relight.interval = misses > 0 ? 700 : 1;
             relight.restart();
-        } else {
-            say(message);
         }
-        watchdog.restart();
     }
 
-    function failed(message) {
+    function failed() {
         // One scan did not match. PAM asks again, or ends the login itself.
-        if (/finger/i.test(message)) {
+        if (touching && phase === "touch" && !stopping) {
             misses += 1;
             phase = "checking";
             relight.stop();
             finger.fail();
             say("Not recognised. Lift your finger and touch again", true);
-            watchdog.restart();
+            rest.restart();
+            watchdog.watch(6);
             return;
         }
+        const wasReader = touching;
+        const wasStopped = stopping;
         finish();
-        if (!touching) {
+        if (queued) {
+            resend.restart();
+        } else if (!wasReader) {
             say("Wrong password. Try again", true);
             password.clear();
+            comeBack();
+        } else if (wasStopped) {
+            // Typing goes on, or it stopped a while ago already.
+            if (!resting && !quiet.running) {
+                again.restart();
+            }
         } else if (misses > 0) {
-            say("Fingerprint not recognised. Type your password, or press Enter to try again", true);
-        } else if (timedOut) {
-            say("The reader stopped waiting. Press Enter to start it again");
+            say("Fingerprint not recognised. Type your password", true);
+            reading = false;
+            comeBack();
         } else {
-            say("The reader did not start. Type your password", true);
+            faults += 1;
+            if (faults < 4) {
+                again.restart();
+            } else {
+                reading = false;
+                finger.sleep();
+                say("The reader does not answer. Type your password, or press Enter to try again", true);
+            }
         }
-        if (queued) {
-            queued = false;
-            resend.start();
+    }
+
+    // Another account or session: the running login is for the old one.
+    function changed() {
+        quiet.stop();
+        finger.sleep();
+        handsOn();
+        password.forceActiveFocus();
+    }
+
+    function comeBack() {
+        if (canTouch) {
+            quiet.restart();
+            finger.refill(quiet.interval + 700);
         }
     }
 
     function finish() {
         watchdog.stop();
         relight.stop();
-        finger.sleep();
+        repeatStop.stop();
+        endedAt = Date.now();
         phase = "idle";
+        touching = false;
+        stopping = false;
         password.forceActiveFocus();
     }
 
+    onActiveChanged: startReader()
+
     Connections {
         target: sddm
+        enabled: root.active
 
         // SDDM sends an error as a message directly followed by loginFailed,
         // and a request as a message alone. Waiting a moment tells them apart.
@@ -154,15 +274,15 @@ Rectangle {
         }
 
         function onLoginFailed() {
-            const message = mail.running ? mail.message : "";
             mail.stop();
-            root.failed(message);
+            root.failed();
         }
 
         function onLoginSucceeded() {
             mail.stop();
-            watchdog.stop();
-            relight.stop();
+            root.finish();
+            quiet.stop();
+            again.stop();
             root.phase = "granted";
             root.say("");
             finger.accept();
@@ -179,23 +299,89 @@ Rectangle {
     // Leaves a failed scan red long enough to be seen.
     Timer {
         id: relight
-        onTriggered: finger.listen(10 - interval / 1000)
+        onTriggered: finger.listen()
     }
 
-    // The finished login needs a moment to exit before the next can start.
+    // How long the keyboard stays quiet before the reader is back.
+    Timer {
+        id: quiet
+        interval: 3000
+        onTriggered: root.startReader()
+    }
+
+    Timer {
+        id: again
+        interval: 500
+        onTriggered: root.startReader()
+    }
     Timer {
         id: resend
-        interval: 500
-        onTriggered: root.submit()
+        interval: 300
+        onTriggered: {
+            if (root.queued) {
+                root.queued = false;
+                root.submit();
+            }
+        }
+    }
+
+    // The reader may only just have been starting when it was told to stop.
+    Timer {
+        id: repeatStop
+        interval: 800
+        onTriggered: root.stopReader()
+    }
+
+    // Some sensors overheat when they are on for minutes.
+    Timer {
+        id: rest
+        interval: 120000
+        running: true
+        onTriggered: {
+            if (root.canTouch) {
+                root.handsOn();
+                quiet.stop();
+                rest.stop();
+                finger.sleep();
+                root.resting = true;
+            }
+        }
+    }
+    HoverHandler {
+        id: pointer
+        property point seen
+        // Also fires when something moves under a pointer that does not.
+        onPointChanged: {
+            const at = point.scenePosition;
+            const moved = Math.abs(at.x - seen.x) + Math.abs(at.y - seen.y) > 8;
+            if (moved) {
+                seen = at;
+                rest.restart();
+                if (root.resting) {
+                    root.startReader();
+                }
+            }
+        }
     }
 
     Timer {
         id: watchdog
-        interval: 25000
+
+        function watch(seconds) {
+            interval = seconds * 1000;
+            restart();
+        }
+
         onTriggered: {
+            const lost = root.touching;
             root.finish();
-            root.queued = false;
-            root.say("No answer from the login service. Try again", true);
+            if (root.queued) {
+                resend.restart();
+            } else if (lost) {
+                again.restart();
+            } else {
+                root.say("No answer from the login service. Try again", true);
+            }
         }
     }
 
@@ -259,7 +445,7 @@ Rectangle {
         width: 1500 * root.u
         height: 1500 * root.u
         visible: root.canTouch
-        opacity: root.phase === "idle" && password.text !== "" ? 0.45 : 1
+        opacity: root.reading || root.phase === "granted" ? 1 : 0.5
         unit: root.u
         off: root.dusk
         core: config.ridgeCore || "#ffccce"
@@ -337,11 +523,10 @@ Rectangle {
                     font.weight: current ? Font.DemiBold : Font.Normal
                     activeFocusOnTab: users.count > 1
                     onChosen: {
-                        if (root.phase === "idle") {
-                            root.userIndex = index;
-                            root.say("");
+                        if (root.phase === "idle" || root.touching) {
                             password.clear();
-                            password.forceActiveFocus();
+                            root.userIndex = index;
+                            root.changed();
                         }
                     }
                 }
@@ -351,7 +536,7 @@ Rectangle {
         Rectangle {
             id: field
 
-            readonly property bool aside: root.touching && root.phase !== "idle" && password.text === ""
+            readonly property bool aside: root.reading && password.text === ""
 
             y: 78 * root.u
             width: parent.width
@@ -389,11 +574,14 @@ Rectangle {
                 onAccepted: root.submit()
                 onTextEdited: {
                     root.queued = false;
-                    if (root.phase === "idle") {
-                        root.say("");
+                    root.handsOn();
+                }
+                Keys.onEscapePressed: {
+                    if (text !== "") {
+                        clear();
+                        root.handsOn();
                     }
                 }
-                Keys.onEscapePressed: clear()
 
                 Text {
                     visible: password.text === ""
@@ -407,7 +595,7 @@ Rectangle {
             Rectangle {
                 id: go
 
-                readonly property bool busy: root.phase !== "idle"
+                readonly property bool busy: root.queued || (root.phase !== "idle" && !root.touching)
 
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -432,7 +620,7 @@ Rectangle {
                 Text {
                     id: goText
                     anchors.centerIn: parent
-                    text: root.queued ? "Waiting" : go.busy && !root.touching ? "Checking" : password.text === "" && root.canTouch ? "Use fingerprint" : "Log in"
+                    text: go.busy ? "Checking" : password.text === "" && root.canTouch ? "Use fingerprint" : "Log in"
                     color: root.night
                     font.family: root.face
                     font.pixelSize: 27 * root.u
@@ -451,7 +639,7 @@ Rectangle {
         Text {
             anchors.verticalCenter: field.verticalCenter
             opacity: 1 - field.opacity
-            text: root.phase === "touch" ? "Touch the reader" : root.misses > 0 || root.timedOut ? "One moment" : "Starting the reader"
+            text: "Touch the reader"
             color: root.lilac
             font.family: root.face
             font.pixelSize: 62 * root.u
@@ -463,7 +651,7 @@ Rectangle {
             anchors.topMargin: 20 * root.u
             width: parent.width
             wrapMode: Text.WordWrap
-            text: root.note || (keyboard && keyboard.capsLock ? "Caps Lock is on" : root.phase === "touch" ? "Or type your password" : "")
+            text: root.note || (keyboard && keyboard.capsLock ? "Caps Lock is on" : root.resting ? "Move the pointer or press Enter to use the reader" : !root.reading ? "" : password.text === "" ? "Or type your password" : "Or touch the reader")
             color: root.noteIsError && root.note ? root.ember : root.orchid
             font.family: root.face
             font.pixelSize: 27 * root.u
@@ -481,7 +669,10 @@ Rectangle {
         Choice {
             text: sessions.count > root.sessionIndex ? "Session: " + sessions.itemAt(root.sessionIndex).name : ""
             visible: sessions.count > 0
-            onChosen: root.sessionIndex = (root.sessionIndex + 1) % sessions.count
+            onChosen: {
+                root.sessionIndex = (root.sessionIndex + 1) % sessions.count;
+                root.changed();
+            }
         }
         Choice {
             visible: keyboard && keyboard.layouts.length > 1
@@ -514,5 +705,8 @@ Rectangle {
         }
     }
 
-    Component.onCompleted: password.forceActiveFocus()
+    Component.onCompleted: {
+        password.forceActiveFocus();
+        startReader();
+    }
 }

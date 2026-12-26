@@ -1,0 +1,9 @@
+# pam_fprintd gives up as soon as fprintd is gone, which frees SDDM for the
+# password. The next login starts fprintd again.
+[Unit]
+Description=Stop the fingerprint reader for the login screen
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop fprintd.service

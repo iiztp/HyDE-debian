@@ -1,0 +1,8 @@
+[Unit]
+Description=Login screen asking to stop the fingerprint reader
+
+[Path]
+PathModified=/var/lib/sddm/ridgeline-stop
+
+[Install]
+WantedBy=paths.target
