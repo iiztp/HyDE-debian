@@ -81,3 +81,7 @@ if pkg_installed codium && pkg_installed xdg-utils; then
     set_default_app codium.desktop text/plain
     print_log -g "[TEXTEDITOR] " -b " :: " "setting $(xdg-mime query default "text/plain") as default text editor..."
 fi
+
+# fingerprint reader: asks first, and does nothing without a reader
+"${scrDir}/setup_fprint.sh" ||
+    print_log -y "[FINGERPRINT] " -b " :: " "not set up, run ${scrDir}/setup_fprint.sh to try again"
