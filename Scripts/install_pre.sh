@@ -22,6 +22,26 @@ flg_Nvidia=${flg_Nvidia:-1}
 # changes that follow here.
 setup_python_env || exit 1
 
+# Sets KEY=VALUE in the grub defaults, appending it when absent.
+set_grub_key() {
+    local grubfile="/etc/default/grub"
+    if grep -q "^${1}=" "${grubfile}"; then
+        sudo sed -i "s|^${1}=.*|${1}=${2}|" "${grubfile}"
+    else
+        echo "${1}=${2}" | sudo tee -a "${grubfile}" >/dev/null
+    fi
+}
+
+# Installs the grub theme "$1" under /boot. GRUB runs before the root is
+# unlocked: with an encrypted disk it cannot read /usr/share, and grub-mkconfig
+# then leaves the theme out without a word.
+install_grub_theme() {
+    # shellcheck disable=SC2154
+    sudo mkdir -p /boot/grub/themes &&
+        sudo tar -xzf "${cloneDir}/Source/arcs/Grub_${1}.tar.gz" --no-same-owner -C /boot/grub/themes/ &&
+        set_grub_key GRUB_THEME "\"/boot/grub/themes/${1}/theme.txt\""
+}
+
 # grub
 if [ "${flg_Grub}" -eq 1 ] && pkg_installed grub-common && [ -f /boot/grub/grub.cfg ]; then
     print_log -sec "bootloader" -b "detected :: " "grub..."
@@ -56,24 +76,10 @@ if [ "${flg_Grub}" -eq 1 ] && pkg_installed grub-common && [ -f /boot/grub/grub.
         else
             print_log -g "[bootloader] " -b "set :: " "grub theme // ${grubtheme}"
             echo ""
-            grubfile="/etc/default/grub"
-
-            # Sets KEY=VALUE in the grub defaults, appending it when absent.
-            set_grub_key() {
-                if grep -q "^${1}=" "${grubfile}"; then
-                    sudo sed -i "s|^${1}=.*|${1}=${2}|" "${grubfile}"
-                else
-                    echo "${1}=${2}" | sudo tee -a "${grubfile}" >/dev/null
-                fi
-            }
-
             if [ "${flg_DryRun}" -ne 1 ]; then
-                # shellcheck disable=SC2154
-                sudo mkdir -p /usr/share/grub/themes/
-                sudo tar -xzf "${cloneDir}/Source/arcs/Grub_${grubtheme}.tar.gz" -C /usr/share/grub/themes/
+                install_grub_theme "${grubtheme}"
                 set_grub_key GRUB_DEFAULT saved
                 set_grub_key GRUB_GFXMODE "1280x1024x32,auto"
-                set_grub_key GRUB_THEME "\"/usr/share/grub/themes/${grubtheme}/theme.txt\""
                 set_grub_key GRUB_SAVEDEFAULT true
             fi
             grub_changed=1
@@ -88,6 +94,15 @@ if [ "${flg_Grub}" -eq 1 ] && pkg_installed grub-common && [ -f /boot/grub/grub.
 
     else
         print_log -y "[bootloader] " -b "exist :: " "grub is already configured..."
+
+        # Older versions of this script installed the theme under /usr/share.
+        grubtheme="$(sed -n 's|^GRUB_THEME="\{0,1\}/usr/share/grub/themes/\([^/"]*\)/theme.txt"\{0,1\}$|\1|p' /etc/default/grub)"
+        if [ -n "${grubtheme}" ] && [ -f "${cloneDir}/Source/arcs/Grub_${grubtheme}.tar.gz" ]; then
+            print_log -g "[bootloader] " -b "move :: " "grub theme // ${grubtheme} to /boot/grub/themes"
+            if [ "${flg_DryRun}" -ne 1 ]; then
+                install_grub_theme "${grubtheme}" && sudo update-grub
+            fi
+        fi
     fi
 fi
 
