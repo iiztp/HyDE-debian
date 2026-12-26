@@ -1,0 +1,18 @@
+# Test cases of HyDE's suite that do not apply to this fork, one per line,
+# with the reason. test.yml removes them before it runs the rest.
+#
+# Only list a case here when it checks something the fork replaced on purpose.
+# A name that is no longer in the suite fails the run, so the list stays true.
+
+# The fork has its own keymap (see KEYBINDINGS.md).
+test_binds                # expects HyDE's documented shortcuts
+
+# The fork installs with pkg_*.lst, installers/ and restore_cfg.psv instead of
+# HyDE's deez-dots groups, and only sets up fish.
+test_dots                 # Scripts/dots names kitty, zsh and uwsm files the fork removed
+test_icon_theme           # expects a deez group; restore_fnt.lst deploys the icons here
+test_install_config       # expects the deez configs install.sh used to write
+test_install_env          # expects the deez Python environment step
+test_install_restore      # runs the restore against a stand-in for deez
+test_shell_choice         # expects the choice between zsh and fish
+test_wallbash_targets     # looks for the deployed folders in the deez groups

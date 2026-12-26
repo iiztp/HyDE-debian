@@ -65,8 +65,12 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      # HyDE runs the newest suite. That one also covers changes HyDE has not
+      # released yet, so a fork based on a release runs the suite recorded in
+      # its `tests` submodule, which the first step already checked out.
       - name: Resolve test repository and branch
         id: resolve-tests
+        if: github.repository == 'HyDE-Project/HyDE'
         env:
           REPO_OWNER: HyDE-Project
           BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
@@ -97,6 +101,7 @@ jobs:
           echo "Using tests from $target_owner/tests:$target_branch"
 
       - name: Checkout tests repository
+        if: github.repository == 'HyDE-Project/HyDE'
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.resolve-tests.outputs.owner }}/tests
@@ -107,6 +112,20 @@ jobs:
 
       - name: Require test suite
         run: test -f tests/run.sh
+
+      - name: Leave out the cases this fork replaced
+        if: github.repository != 'HyDE-Project/HyDE'
+        run: |
+          set -eu
+          sed 's/#.*//' .github/tests-skip.txt | while read -r name; do
+            [ -n "$name" ] || continue
+            if [ ! -f "tests/$name.sh" ]; then
+              echo "::error file=.github/tests-skip.txt::$name is not in the test suite, remove it from the list"
+              exit 1
+            fi
+            rm "tests/$name.sh"
+            echo "skipped $name"
+          done
 
       - name: Install test dependencies
         run: |
@@ -127,6 +146,8 @@ jobs:
 
   coverage:
     name: Shell coverage
+    # Reports to HyDE's Codecov project.
+    if: github.repository == 'HyDE-Project/HyDE'
     runs-on: ubuntu-latest
     needs: test
     env:
