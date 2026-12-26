@@ -8,7 +8,7 @@
 # install_pst.sh; it can also be run on its own.
 
 scrDir=$(dirname "$(realpath "$0")")
-# shellcheck disable=SC1091
+# shellcheck disable=SC1091,SC2154
 if ! source "${scrDir}/global_fn.sh"; then
     echo "Error: unable to source global_fn.sh..."
     exit 1
@@ -24,13 +24,15 @@ export log_section="fingerprint"
 # reader and leaves it to common-auth, as before. Without a finger the login
 # ends right there: common-auth would only add its delay for wrong passwords.
 pamSddm='auth    [success=2 default=ignore]    pam_exec.so quiet expose_authtok /usr/bin/grep -qz .\nauth    sufficient    pam_fprintd.so max-tries=3 timeout=30\nauth    requisite    pam_deny.so'
-# sudo asks for the finger first, then for the password.
-pamSudo='auth    sufficient    pam_fprintd.so max-tries=1 timeout=10'
+# sudo asks for the finger first, then for the password. The script shows a
+# fingerprint instead of pam_fprintd's text.
+sudoAsk="/usr/local/libexec/sudo-fingerprint"
+pamSudo="auth    sufficient    pam_exec.so quiet ${sudoAsk}"
 
 # True when the service already accepts fingerprints, either through its own
 # file or through common-auth (pam-auth-update --enable fprintd).
 pam_enabled() {
-    grep -qsE '^[^#]*pam_fprintd\.so' "/etc/pam.d/$1" /etc/pam.d/common-auth
+    grep -qsE '^[^#]*(pam_fprintd\.so|/sudo-fingerprint$)' "/etc/pam.d/$1" /etc/pam.d/common-auth
 }
 
 # True when the lines "$2" are in the PAM service "$1", right before common-auth.
@@ -58,6 +60,9 @@ enable_pam() {
         sudo sed -i -E -e '/^auth +\[success=[12] default=ignore\] +(pam_unix\.so nullok|pam_exec\.so quiet expose_authtok \/usr\/bin\/grep -qz \.)$/d' \
             -e '/^auth +sufficient +pam_fprintd\.so max-tries=[0-9]+ timeout=[0-9]+$/d' \
             -e '/^auth +requisite +pam_deny\.so$/d' "${file}" || return 1
+    elif [ "${service}" = sudo ]; then
+        sudo sed -i -E -e '/^auth +(sufficient|\[default=ignore\]) +pam_exec\.so quiet [^ ]*\/sudo-fingerprint$/d' \
+            -e '/^auth +sufficient +pam_fprintd\.so max-tries=[0-9]+ timeout=[0-9]+$/d' "${file}" || return 1
     fi
     if pam_enabled "${service}"; then
         print_log -y "skip :: " "${service} already accepts fingerprints"
@@ -75,6 +80,15 @@ enable_pam() {
         print_log -err "${service}" "could not update ${file}"
         return 1
     fi
+}
+
+ask_installed() {
+    cmp -s "${cloneDir}/Source/misc/sudo-fingerprint" "${sudoAsk}"
+}
+
+# It runs as root and decides who gets in: only root may be able to change it.
+install_ask() {
+    ask_installed || sudo install -D -o root -g root -m 755 "${cloneDir}/Source/misc/sudo-fingerprint" "${sudoAsk}"
 }
 
 # Most SDDM themes do not show what PAM asks for, so nothing tells the user to
@@ -179,7 +193,7 @@ if [ -n "${use_default:-}" ]; then
 fi
 
 if grep -q '^ - #' <<<"${enrolled}"; then
-    if pam_current sddm "${pamSddm}" && pam_enabled sudo && theme_installed; then
+    if pam_current sddm "${pamSddm}" && pam_current sudo "${pamSudo}" && ask_installed && theme_installed; then
         print_log -y "skip :: " "fingerprint login is already set up"
         exit 0
     fi
@@ -196,6 +210,7 @@ fi
 
 failed=0
 enable_pam sddm "${pamSddm}" || failed=1
+install_ask || failed=1
 enable_pam sudo "${pamSudo}" || failed=1
 install_theme || failed=1
 print_log -b "login :: " "touch the reader, or type your password: the login screen takes both"

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Asks for a finger and shows a fingerprint in the terminal meanwhile.
+#
+# Run as root by pam_exec from /etc/pam.d/sudo, see setup_fprint.sh. Exit code 0
+# lets the user in, so that is only ever the one of fprintd-verify, which is 0
+# for a finger that matched. pam_fprintd would do too, but always adds its text.
+
+PATH=/usr/bin:/bin
+
+[ -n "${PAM_USER}" ] || exit 1
+# Nothing to ask of someone without an enrolled finger.
+if [ -r /var/lib/fprint ] && [ ! -d "/var/lib/fprint/${PAM_USER}" ]; then
+    exit 1
+fi
+
+lit="\
+   \033[38;2;197;134;186m🬞\033[38;2;199;136;187m🬚\033[38;2;202;137;188m🬍🬎🬌\033[38;2;197;134;186m🬋\n\
+  \033[38;2;196;133;185m🬦\033[38;2;204;138;189m🬕\033[38;2;233;160;200m🬏\033[38;2;235;164;200m🬎\033[38;2;240;175;202m🬰\033[38;2;235;164;201m🬎\033[38;2;234;163;200m🬱\033[38;2;204;138;189m🬨\033[38;2;196;133;185m🬓\n\
+  \033[38;2;201;137;188m▐ \033[38;2;234;163;200m▌\033[38;2;248;190;204m▐\033[38;2;249;193;204m🬂\033[38;2;248;190;204m▌\033[38;2;234;163;200m▐ \033[38;2;201;137;188m▌\n\
+  \033[38;2;203;138;188m🬁 \033[38;2;235;164;200m🬄\033[38;2;248;191;204m▐ ▌\033[38;2;235;164;200m🬉 \033[38;2;203;138;188m🬀\033[0m\n"
+shape="\
+   🬞🬚🬍🬎🬌🬋\n\
+  🬦🬕🬏🬎🬰🬎🬱🬨🬓\n\
+  ▐ ▌▐🬂▌▐ ▌\n\
+  🬁 🬄▐ ▌🬉 🬀\n"
+
+show() {
+    [ -c "${PAM_TTY}" ] && printf '%b' "$1" 2>/dev/null >"${PAM_TTY}"
+}
+
+case "${PAM_TTY}" in
+/dev/pts/*) picture=1 ;;
+# The Linux console has neither the characters nor the colours.
+*) picture=0 ;;
+esac
+
+if [ "${picture}" -eq 1 ]; then
+    show "${lit}"
+else
+    show 'Touch the fingerprint reader\n'
+fi
+
+result="$(timeout 10 fprintd-verify -- "${PAM_USER}" 2>/dev/null </dev/null)"
+status=$?
+
+if [ "${picture}" -eq 1 ] && [ "${status}" -ne 0 ]; then
+    case "${result}" in
+    # Red for a finger that did not match, gone when none was read.
+    *verify-no-match*) show "\033[4A\r\033[38;2;240;98;106m${shape}\033[0m" ;;
+    *) show '\033[4A\r\033[J' ;;
+    esac
+fi
+exit "${status}"
