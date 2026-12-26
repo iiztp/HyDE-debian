@@ -19,11 +19,11 @@ set +e
 flg_DryRun=${flg_DryRun:-0}
 export log_section="fingerprint"
 
-# SDDM sends one password and shows no prompt for the reader, so the password
-# is tried first and an empty (or wrong) one falls through to the finger.
-# That way a normal login does not wait for the reader, and still unlocks the
-# keyring. success=1 skips the reader and lets common-auth finish.
-pamSddm='auth    [success=1 default=ignore]    pam_unix.so nullok\nauth    sufficient    pam_fprintd.so max-tries=1 timeout=10'
+# SDDM sends one password and cannot offer a choice, so an empty password is what
+# asks for the finger. grep succeeds when something was typed, which skips the
+# reader: a normal login does not wait for it, still unlocks the keyring, and a
+# mistyped password fails right away. common-auth has the last word.
+pamSddm='auth    [success=2 default=ignore]    pam_unix.so nullok\nauth    [success=1 default=ignore]    pam_exec.so quiet expose_authtok /usr/bin/grep -qz .\nauth    sufficient    pam_fprintd.so max-tries=3 timeout=10'
 # sudo asks for the finger first, then for the password.
 pamSudo='auth    sufficient    pam_fprintd.so max-tries=1 timeout=10'
 
@@ -56,6 +56,55 @@ enable_pam() {
         print_log -g "enabled :: " "${service} (previous file: ${backup})"
     else
         print_log -err "${service}" "could not update ${file}"
+        return 1
+    fi
+}
+
+# Most SDDM themes do not show what PAM asks for, so nothing tells the user to
+# touch the reader. Ridgeline is made around it.
+sddmThemes="/usr/share/sddm/themes"
+sddmTheme="ridgeline"
+sddmThemeConf="/etc/sddm.conf.d/zz-${sddmTheme}.conf"
+sddmThemeUser="${sddmThemes}/${sddmTheme}/theme.conf.user"
+
+# The accounts the theme offers the reader to.
+theme_users() {
+    sed -n 's/^fingerprintUsers=//p' "${sddmThemeUser}" 2>/dev/null | tail -n 1
+}
+
+theme_installed() {
+    [ -f "${sddmThemes}/${sddmTheme}/Main.qml" ] && [ -f "${sddmThemeConf}" ] &&
+        [[ " $(theme_users) " == *" ${USER} "* ]]
+}
+
+install_theme() {
+    local current users target="${sddmThemes}/${sddmTheme}"
+
+    if [ ! -d "${sddmThemes}" ]; then
+        print_log -y "skip :: " "sddm is not installed"
+        return 0
+    fi
+    # Same order as SDDM reads them, the last one wins.
+    current="$(cat /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null |
+        sed -n 's/^Current=//p' | tail -n 1)"
+    case "${current}" in
+    "" | breeze | debian-theme | "${sddmTheme}") ;;
+    *)
+        print_log -y "skip :: " "keeping the SDDM theme ${current}, which may not show when to touch the reader"
+        return 0
+        ;;
+    esac
+    users="$(theme_users)"
+    [[ " ${users} " == *" ${USER} "* ]] || users="${users:+${users} }${USER}"
+    if sudo mkdir -p "${target}" "$(dirname "${sddmThemeConf}")" &&
+        sudo cp -r --no-preserve=mode,ownership "${cloneDir}/Source/sddm/${sddmTheme}/." "${target}/" &&
+        { grep -qs '^fingerprintUsers=' "${sddmThemeUser}" ||
+            printf '[General]\nfingerprintUsers=\n' | sudo tee -a "${sddmThemeUser}" >/dev/null; } &&
+        sudo sed -i "s/^fingerprintUsers=.*/fingerprintUsers=${users}/" "${sddmThemeUser}" &&
+        printf '[Theme]\nCurrent=%s\n' "${sddmTheme}" | sudo tee "${sddmThemeConf}" >/dev/null; then
+        print_log -g "enabled :: " "SDDM theme ${sddmTheme} (remove ${sddmThemeConf} to go back)"
+    else
+        print_log -err "sddm" "could not install the theme ${sddmTheme}"
         return 1
     fi
 }
@@ -98,7 +147,7 @@ if [ -n "${use_default:-}" ]; then
 fi
 
 if grep -q '^ - #' <<<"${enrolled}"; then
-    if pam_enabled sddm && pam_enabled sudo; then
+    if pam_enabled sddm && pam_enabled sudo && theme_installed; then
         print_log -y "skip :: " "fingerprint login is already set up"
         exit 0
     fi
@@ -116,6 +165,7 @@ fi
 failed=0
 enable_pam sddm "${pamSddm}" || failed=1
 enable_pam sudo "${pamSudo}" || failed=1
+install_theme || failed=1
 print_log -b "login :: " "leave the password empty, press Enter, then touch the reader"
 print_log -b "note :: " "a fingerprint cannot unlock the keyring or an encrypted disk, those still ask for a password"
 exit "${failed}"
