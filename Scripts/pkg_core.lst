@@ -6,6 +6,9 @@ pipewire-jack                                          # pipewire jack client
 pipewire-pulse                                         # pipewire pulseaudio client
 gstreamer1.0-pipewire                                  # pipewire gstreamer client
 wireplumber                                            # pipewire session manager
+libspa-0.2-libcamera                                   # pipewire libcamera plugin, for MIPI webcams (Intel IPU6)
+libcamera-ipa                                          # exposure and colour processing for those webcams
+firmware-intel-graphics                                # also holds the Intel IPU/IVSC webcam firmware
 pavucontrol                                            # pulseaudio volume control
 pamixer                                                # pulseaudio cli mixer
 network-manager                                        # network manager
