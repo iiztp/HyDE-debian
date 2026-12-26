@@ -393,7 +393,7 @@ CONF
 }
 
 fn_reload() {
-    local layout="${HYPRLOCK_LAYOUT:-HyDE}"
+    local layout="${HYPRLOCK_LAYOUT:-Fingerprint}"
     if [[ $layout == "Theme Preference" ]]; then
         layout="theme"
     fi
@@ -428,7 +428,7 @@ argparse "mpris,--mpris" "MPRIS_PLAYER" "Handles mpris thumbnail generation [fie
 argparse "cava,--cava" "" "Placeholder function for cava"
 argparse "art,--art" "" "Prints the path to the mpris art"
 argparse "--select,-S" "" "Selects the hyprlock layout"
-argparse "--reload,-r" "" "Regenerates hyprlock.conf using HYPRLOCK_LAYOUT (defaults to HyDE)"
+argparse "--reload,-r" "" "Regenerates hyprlock.conf using HYPRLOCK_LAYOUT (defaults to Fingerprint)"
 argparse "--test" "TEST_LAYOUT" "Test layout" "parameter"
 argparse "--test-preview" "TEST_PREVIEW_LAYOUT" "Test preview layout" "parameter"
 
