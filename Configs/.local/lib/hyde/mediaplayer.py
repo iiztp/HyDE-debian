@@ -361,11 +361,15 @@ def poll_if_players(manager):
 
 
 def signal_handler(sig, frame):
-    logger.debug("Received signal to stop, exiting")
-    sys.stdout.write("\n")
-    sys.stdout.flush()
-    logging.shutdown()
-    sys.exit(0)
+    # At logout the bar exits first, so stdout may be a broken pipe. Writing to it
+    # through sys.stdout raised here, the exit below was never reached, and systemd
+    # waited 90 s at every shutdown before killing this process.
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    try:
+        os.write(1, b"\n")
+    except OSError:
+        pass
+    os._exit(0)
 
 
 def parse_arguments():
